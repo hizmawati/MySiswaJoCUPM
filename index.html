@@ -1,0 +1,797 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard Statistik MySiswa@JoC UPM</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: { sans: ['Inter', 'sans-serif'] },
+                    colors: {
+                        emerald: {
+                            50: '#ecfdf5', 100: '#d1fae5', 200: '#a7f3d0', 300: '#6ee7b7',
+                            400: '#34d399', 500: '#10b981', 600: '#059669', 700: '#047857',
+                            800: '#065f46', 900: '#064e3b', 950: '#022c22'
+                        },
+                        amber: { 400: '#fbbf24', 500: '#f59e0b', 600: '#d97706' }
+                    }
+                }
+            }
+        }
+    </script>
+    
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    
+    <!-- React & ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    
+    <!-- PropTypes (Diperlukan oleh versi UMD Recharts tertentu) -->
+    <script crossorigin src="https://unpkg.com/prop-types@15.8.1/prop-types.min.js"></script>
+
+    <!-- Babel untuk JSX -->
+    <script crossorigin src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- Recharts (Menggunakan versi stabil 2.12.7 untuk mengelakkan ralat ForwardRef) -->
+    <script crossorigin src="https://unpkg.com/recharts@2.12.7/umd/Recharts.js"></script>
+    
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <style>
+        body { background-color: #f8fafc; color: #1e293b; }
+        .custom-scrollbar::-webkit-scrollbar { width: 6px; height: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: #f1f1f1; border-radius: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+        
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        .animate-fadeIn { animation: fadeIn 0.4s ease-out forwards; }
+        
+        .skeleton-pulse { animation: pulse 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .5; } }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useMemo, useCallback } = React;
+        const {
+            BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip: RechartsTooltip, Legend, ResponsiveContainer,
+            PieChart, Pie, Cell, ComposedChart, Line
+        } = window.Recharts;
+
+        // URL Google Sheet (Format Eksport CSV)
+        const SHEET_URL = "https://docs.google.com/spreadsheets/d/1UASf2Xi6O4frHFA-eu6CIZtfy0hK1jhqBclZOVK1n18/gviz/tq?tqx=out:csv&sheet=Data%202025";
+        
+        // Palet Warna
+        const COLOR_MULA = '#10b981'; // Emerald 500
+        const COLOR_BELUM = '#f59e0b'; // Amber 500
+        const COLORS_ARRAY = ['#064e3b', '#047857', '#10b981', '#34d399', '#f59e0b', '#fbbf24', '#0284c7', '#38bdf8', '#6366f1', '#a855f7'];
+
+        // Komponen Pembalut Ikon Lucide
+        const Icon = ({ name, className = "" }) => {
+            const iconHtml = lucide.icons[name]?.toSvg({ class: className });
+            return iconHtml ? <span dangerouslySetInnerHTML={{ __html: iconHtml }} /> : null;
+        };
+
+        // --- Fungsi Bantuan Kewangan & Masa ---
+        
+        // Format RM (cth: RM 1,250.50)
+        const formatMoney = (val) => {
+            return new Intl.NumberFormat('ms-MY', { style: 'currency', currency: 'MYR', minimumFractionDigits: 2 }).format(val || 0);
+        };
+
+        // Bersihkan RM dan koma, tukar ke Float
+        const cleanMoney = (valStr) => {
+            if (!valStr) return 0;
+            const str = String(valStr).replace(/RM|rm|,|\s/g, '');
+            const num = parseFloat(str);
+            return isNaN(num) ? 0 : num;
+        };
+
+        // Parse Masa ke Minit Berjumlah
+        const parseTimeToMinutes = (timeStr) => {
+            if (!timeStr) return 0;
+            const str = String(timeStr).trim().toLowerCase();
+            
+            // Format HH:MM (cth: 08:30)
+            if (str.includes(':')) {
+                const parts = str.split(':');
+                const h = parseInt(parts[0], 10) || 0;
+                const m = parseInt(parts[1], 10) || 0;
+                return (h * 60) + m;
+            }
+            // Format X jam Y minit
+            let h = 0, m = 0;
+            if (str.includes('jam')) {
+                const hMatch = str.match(/(\d+)\s*jam/);
+                if (hMatch) h = parseInt(hMatch[1], 10);
+            }
+            if (str.includes('min')) {
+                const mMatch = str.match(/(\d+)\s*min/);
+                if (mMatch) m = parseInt(mMatch[1], 10);
+            }
+            if(h > 0 || m > 0) return (h * 60) + m;
+
+            // Format nombor tunggal dianggap jam (cth: 8.5)
+            const num = parseFloat(str);
+            if (!isNaN(num)) return Math.round(num * 60);
+            
+            return 0;
+        };
+
+        // Format minit kembali ke teks "X jam Y minit"
+        const formatMinutesToText = (totalMins) => {
+            if (!totalMins || isNaN(totalMins) || totalMins === 0) return "0 jam 0 minit";
+            const hours = Math.floor(totalMins / 60);
+            const mins = Math.round(totalMins % 60);
+            return `${hours} jam ${mins} minit`;
+        };
+
+        // Custom CSV Parser (Teguh menghadapi petikan bersarang dan koma)
+        const parseCSV = (csvText) => {
+            if (!csvText) return [];
+            let lines = csvText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+            if (lines.length === 0) return [];
+            
+            const parseLine = (line) => {
+                const values = [];
+                let inQuotes = false;
+                let currentValue = '';
+                for (let j = 0; j < line.length; j++) {
+                    const char = line[j];
+                    if (char === '"') {
+                        if (inQuotes && line[j+1] === '"') { currentValue += '"'; j++; } 
+                        else { inQuotes = !inQuotes; }
+                    } else if (char === ',' && !inQuotes) {
+                        values.push(currentValue); currentValue = '';
+                    } else {
+                        currentValue += char;
+                    }
+                }
+                values.push(currentValue);
+                return values.map(v => v.trim());
+            };
+
+            const headers = parseLine(lines[0]).map(h => h.toUpperCase());
+            const result = [];
+            
+            for (let i = 1; i < lines.length; i++) {
+                if (!lines[i].trim()) continue;
+                const values = parseLine(lines[i]);
+                const obj = {};
+                headers.forEach((header, index) => { obj[header] = values[index] || ''; });
+                obj._raw = values; // Simpan rujukan mentah
+                result.push(obj);
+            }
+            return { data: result, headers };
+        };
+
+        function App() {
+            // State Pengurusan Data
+            const [data, setData] = useState([]);
+            const [rawHeaders, setRawHeaders] = useState([]);
+            const [loading, setLoading] = useState(true);
+            const [error, setError] = useState(null);
+            const [lastUpdated, setLastUpdated] = useState(null);
+            const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+            const [activeTab, setActiveTab] = useState('dashboard');
+
+            // State Penapisan (Filters)
+            const [filters, setFilters] = useState({
+                ptj: 'Semua',
+                tempat: 'Semua',
+                status: 'Semua',
+                search: '',
+                topN: 'Semua' // 'Semua', '5', '10'
+            });
+
+            // State Config Jadual
+            const [tableConfig, setTableConfig] = useState({ page: 1, rowsPerPage: 10, sortKey: 'count', sortDirection: 'desc' });
+            const [detailConfig, setDetailConfig] = useState({ page: 1, rowsPerPage: 20 });
+
+            const fetchData = async () => {
+                setLoading(true); setError(null);
+                try {
+                    const response = await fetch(SHEET_URL);
+                    if (!response.ok) throw new Error(`Ralat Pelayan: ${response.status}`);
+                    
+                    const csvText = await response.text();
+                    const parsed = parseCSV(csvText);
+                    if (parsed.data.length === 0) throw new Error("Tiada rekod data ditemui di dalam Sheet.");
+
+                    const h = parsed.headers;
+                    // Kenal pasti kolum secara dinamik
+                    const cPtj = h.find(k => k.includes('PTJ'));
+                    const cTempat = h.find(k => k.includes('TEMPAT') || k.includes('LOKASI'));
+                    const cStatus = h.find(k => k.includes('MULA') || k.includes('STATUS'));
+                    const cBayaran = h.find(k => k.includes('JUMLAH') && k.includes('RM') || k.includes('BAYARAN'));
+                    const cJam = h.find(k => k.includes('JAM') && k.includes('MIN'));
+                    const cId = h.find(k => k.includes('ID') || k.includes('MATRIK') || k.includes('NO'));
+
+                    if (!cPtj || !cTempat || !cStatus || !cBayaran || !cJam) {
+                        throw new Error("Struktur kolum tidak padan. Sila pastikan kolum wajib wujud (PTJ, TEMPAT, MULA/BELUM, JUMLAH (RM), JUMLAH JAM:MIN).");
+                    }
+
+                    setRawHeaders(h);
+                    const cleaned = [];
+                    const seenIds = new Set();
+
+                    parsed.data.forEach((row, idx) => {
+                        // Elak Pengiraan Berganda jika ID wujud
+                        const id = cId && row[cId] ? String(row[cId]).trim() : `R-${idx}`;
+                        if (cId && seenIds.has(id)) return;
+                        seenIds.add(id);
+
+                        // Pembersihan teks
+                        let ptj = row[cPtj] ? String(row[cPtj]).trim().toUpperCase() : "TIDAK DINYATAKAN";
+                        let tempat = row[cTempat] ? String(row[cTempat]).trim().toUpperCase() : "TIDAK DINYATAKAN";
+                        
+                        // Normalisasi Status
+                        let rawStatus = row[cStatus] ? String(row[cStatus]).trim().toUpperCase() : "BELUM";
+                        let status = rawStatus.includes('MULA') ? 'Mula' : 'Belum';
+
+                        // Parse Kewangan & Masa
+                        const bayaran = cleanMoney(row[cBayaran]);
+                        const jamMinit = parseTimeToMinutes(row[cJam]);
+
+                        // Abaikan baris kosong sepenuhnya
+                        if(ptj === "TIDAK DINYATAKAN" && tempat === "TIDAK DINYATAKAN" && bayaran === 0 && jamMinit === 0) return;
+
+                        cleaned.push({
+                            id, PTJ: ptj, TEMPAT: tempat, STATUS: status,
+                            BAYARAN: bayaran, JAM_MINIT: jamMinit, RAW: row._raw
+                        });
+                    });
+
+                    setData(cleaned);
+                    setLastUpdated(new Date().toLocaleString('ms-MY'));
+                } catch (err) {
+                    setError(err.message || "Gagal memuat turun data. Pastikan pautan Google Sheet berstatus 'Anyone with the link can view'.");
+                } finally {
+                    setLoading(false);
+                }
+            };
+
+            useEffect(() => { fetchData(); }, []);
+
+            // Senarai Dropdown Unik (Saling berkait)
+            const uniquePTJ = useMemo(() => [...new Set(data.map(d => d.PTJ))].sort(), [data]);
+            const uniqueTempat = useMemo(() => {
+                let list = data;
+                if (filters.ptj !== 'Semua') list = list.filter(d => d.PTJ === filters.ptj);
+                return [...new Set(list.map(d => d.TEMPAT))].sort();
+            }, [data, filters.ptj]);
+
+            // Data yang Telah Ditapis
+            const filteredData = useMemo(() => {
+                let result = data;
+                if (filters.ptj !== 'Semua') result = result.filter(d => d.PTJ === filters.ptj);
+                if (filters.tempat !== 'Semua') result = result.filter(d => d.TEMPAT === filters.tempat);
+                if (filters.status !== 'Semua') result = result.filter(d => d.STATUS === filters.status);
+                
+                if (filters.search) {
+                    const q = filters.search.toLowerCase();
+                    result = result.filter(d => d.PTJ.toLowerCase().includes(q) || d.TEMPAT.toLowerCase().includes(q));
+                }
+                return result;
+            }, [data, filters]);
+
+            // Ringkasan Total (Global KPI)
+            const totals = useMemo(() => {
+                const sumBayaran = filteredData.reduce((s, d) => s + d.BAYARAN, 0);
+                const sumJam = filteredData.reduce((s, d) => s + d.JAM_MINIT, 0);
+                const mula = filteredData.filter(d => d.STATUS === 'Mula').length;
+                const belum = filteredData.length - mula;
+                const uniqPTJ = new Set(filteredData.map(d => d.PTJ)).size;
+                const uniqTempat = new Set(filteredData.map(d => d.TEMPAT)).size;
+
+                return {
+                    pelatih: filteredData.length,
+                    mula, belum,
+                    ptjCount: uniqPTJ, tempatCount: uniqTempat,
+                    bayaran: sumBayaran, jam: sumJam,
+                    purataBayaran: filteredData.length ? sumBayaran / filteredData.length : 0,
+                    purataJam: filteredData.length ? sumJam / filteredData.length : 0,
+                };
+            }, [filteredData]);
+
+            // Agregasi untuk Carta PTJ
+            const ptjStats = useMemo(() => {
+                const map = {};
+                filteredData.forEach(d => {
+                    if (!map[d.PTJ]) map[d.PTJ] = { name: d.PTJ, count: 0, bayaran: 0, jam: 0, mula: 0, belum: 0 };
+                    map[d.PTJ].count++; map[d.PTJ].bayaran += d.BAYARAN; map[d.PTJ].jam += d.JAM_MINIT;
+                    if (d.STATUS === 'Mula') map[d.PTJ].mula++; else map[d.PTJ].belum++;
+                });
+                let arr = Object.values(map).map(i => ({...i, purataBayaran: i.bayaran/i.count, purataJam: i.jam/i.count}));
+                arr.sort((a, b) => b.count - a.count);
+                if (filters.topN !== 'Semua') arr = arr.slice(0, parseInt(filters.topN));
+                return arr;
+            }, [filteredData, filters.topN]);
+
+            // Agregasi untuk Carta Tempat Bertugas
+            const tempatStats = useMemo(() => {
+                const map = {};
+                filteredData.forEach(d => {
+                    if (!map[d.TEMPAT]) map[d.TEMPAT] = { name: d.TEMPAT, count: 0, bayaran: 0, jam: 0, mula: 0, belum: 0 };
+                    map[d.TEMPAT].count++; map[d.TEMPAT].bayaran += d.BAYARAN; map[d.TEMPAT].jam += d.JAM_MINIT;
+                    if (d.STATUS === 'Mula') map[d.TEMPAT].mula++; else map[d.TEMPAT].belum++;
+                });
+                let arr = Object.values(map).map(i => ({...i, purataBayaran: i.bayaran/i.count, purataJam: i.jam/i.count}));
+                arr.sort((a, b) => b.count - a.count);
+                if (filters.topN !== 'Semua') arr = arr.slice(0, parseInt(filters.topN));
+                return arr;
+            }, [filteredData, filters.topN]);
+
+            // Data untuk Jadual Silang (Heatmap/Crosstab Table)
+            const crossTabData = useMemo(() => {
+                const map = {};
+                filteredData.forEach(d => {
+                    const key = `${d.PTJ}|${d.TEMPAT}|${d.STATUS}`;
+                    if (!map[key]) map[key] = { PTJ: d.PTJ, TEMPAT: d.TEMPAT, STATUS: d.STATUS, count: 0, bayaran: 0, jam: 0 };
+                    map[key].count++; map[key].bayaran += d.BAYARAN; map[key].jam += d.JAM_MINIT;
+                });
+                let arr = Object.values(map).map(r => ({
+                    ...r, purataBayaran: r.bayaran / r.count, purataJam: r.jam / r.count,
+                    pctPelatih: totals.pelatih ? ((r.count / totals.pelatih) * 100).toFixed(2) : 0
+                }));
+                // Sorting logik
+                arr.sort((a, b) => {
+                    let vA = a[tableConfig.sortKey]; let vB = b[tableConfig.sortKey];
+                    if (typeof vA === 'string') { vA = vA.toLowerCase(); vB = vB.toLowerCase(); }
+                    if (vA < vB) return tableConfig.sortDirection === 'asc' ? -1 : 1;
+                    if (vA > vB) return tableConfig.sortDirection === 'asc' ? 1 : -1;
+                    return 0;
+                });
+                return arr;
+            }, [filteredData, totals.pelatih, tableConfig]);
+
+            const resetFilters = () => {
+                setFilters({ ptj: 'Semua', tempat: 'Semua', status: 'Semua', search: '', topN: 'Semua' });
+                setTableConfig(p => ({ ...p, page: 1 })); setDetailConfig(p => ({ ...p, page: 1 }));
+            };
+
+            const handleTableSort = (key) => {
+                setTableConfig(p => ({ ...p, sortKey: key, sortDirection: p.sortKey === key && p.sortDirection === 'desc' ? 'asc' : 'desc' }));
+            };
+
+            const exportCSV = (type) => {
+                let csvContent = ""; let filename = "";
+                if (type === 'summary') {
+                    csvContent += "Bil,PTJ,Tempat Bertugas,Status,Bil Pelatih,Jum Bayaran(RM),Jum Masa,Purata Bayaran,Purata Masa,% Pelatih\n";
+                    crossTabData.forEach((r, i) => {
+                        csvContent += `${i+1},"${r.PTJ}","${r.TEMPAT}",${r.STATUS},${r.count},${r.bayaran.toFixed(2)},"${formatMinutesToText(r.jam)}",${r.purataBayaran.toFixed(2)},"${formatMinutesToText(r.purataJam)}",${r.pctPelatih}\n`;
+                    });
+                    filename = `Ringkasan_MySiswa_${Date.now()}.csv`;
+                } else {
+                    csvContent += rawHeaders.map(h => `"${h}"`).join(',') + '\n';
+                    filteredData.forEach(r => { csvContent += r.RAW.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',') + '\n'; });
+                    filename = `Terperinci_MySiswa_${Date.now()}.csv`;
+                }
+                const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+                const link = document.createElement("a"); link.href = URL.createObjectURL(blob);
+                link.download = filename; link.click();
+            };
+
+            // Custom Tooltip Recharts
+            const CustomTooltip = ({ active, payload, label, mode }) => {
+                if (active && payload && payload.length) {
+                    return (
+                        <div className="bg-white p-3 border border-slate-200 shadow-xl rounded-lg text-sm max-w-xs z-50">
+                            <p className="font-bold text-slate-800 border-b pb-2 mb-2">{label}</p>
+                            {payload.map((entry, index) => {
+                                let val = entry.value;
+                                if (mode === 'time' || entry.name.toLowerCase().includes('jam')) val = formatMinutesToText(val);
+                                else if (mode === 'money' || entry.name.toLowerCase().includes('bayaran')) val = formatMoney(val);
+                                else if (entry.name.toLowerCase().includes('peratus')) val = `${val}%`;
+                                return (
+                                    <div key={index} className="flex justify-between items-center gap-4 py-1">
+                                        <span style={{ color: entry.color }} className="font-medium text-xs flex items-center">
+                                            <span className="w-2 h-2 rounded-full mr-2" style={{ backgroundColor: entry.color }}></span> {entry.name}:
+                                        </span>
+                                        <span className="font-semibold text-slate-700 text-right">{val}</span>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    );
+                }
+                return null;
+            };
+
+            // Komponen Kad KPI
+            const KPICard = ({ title, value, icon, bgClass, textClass, subtitle, type }) => {
+                let display = value;
+                if (type === 'money') display = formatMoney(value);
+                else if (type === 'time') display = formatMinutesToText(value);
+                else if (typeof value === 'number') display = value.toLocaleString();
+
+                return (
+                    <div className="bg-white rounded-xl p-5 border border-slate-100 shadow-sm hover:shadow-md transition-all group overflow-hidden relative">
+                        <div className="absolute top-0 right-0 p-4 opacity-5 group-hover:opacity-10 transition-opacity pointer-events-none">
+                            <Icon name={icon} className="w-20 h-20 text-slate-900" />
+                        </div>
+                        <div className="flex justify-between items-start relative z-10">
+                            <div className="flex-1">
+                                <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1 line-clamp-1" title={title}>{title}</h3>
+                                <div className={`font-bold text-slate-900 ${String(display).length > 15 ? 'text-lg' : 'text-2xl'}`}>{display}</div>
+                                {subtitle && <p className="text-xs text-slate-400 mt-2 font-medium truncate">{subtitle}</p>}
+                            </div>
+                            <div className={`p-2.5 rounded-lg ${bgClass} ${textClass} ml-3 shrink-0 shadow-sm`}><Icon name={icon} className="w-5 h-5" /></div>
+                        </div>
+                    </div>
+                );
+            };
+
+            if (loading) return (
+                <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+                    <div className="bg-white p-8 rounded-2xl shadow-xl border border-emerald-100 max-w-sm w-full text-center">
+                        <Icon name="loader-2" className="w-12 h-12 text-emerald-600 animate-spin mx-auto mb-4" />
+                        <h2 className="text-xl font-bold text-slate-800">Memuat turun data...</h2>
+                        <div className="mt-6 space-y-3"><div className="h-2 bg-slate-100 rounded overflow-hidden"><div className="w-3/4 h-full bg-emerald-500 skeleton-pulse rounded"></div></div></div>
+                    </div>
+                </div>
+            );
+
+            if (error) return (
+                <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+                    <div className="bg-white p-8 rounded-2xl shadow-xl border-t-4 border-red-500 max-w-lg w-full text-center">
+                        <Icon name="alert-triangle" className="w-16 h-16 text-red-500 mx-auto mb-4" />
+                        <h2 className="text-xl font-bold text-slate-800 mb-2">Ralat Mengakses Data</h2>
+                        <p className="text-slate-600 text-sm mb-6">{error}</p>
+                        <div className="bg-red-50 p-4 rounded-lg text-xs text-red-700 text-left mb-6 border border-red-100">
+                            <strong>Penyelesaian:</strong> Pastikan tetapan perkongsian Google Sheet anda adalah <em>"Anyone with the link can view"</em>.
+                        </div>
+                        <button onClick={fetchData} className="w-full py-3 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg font-medium transition flex justify-center"><Icon name="refresh-cw" className="w-5 h-5 mr-2" /> Cuba Semula</button>
+                    </div>
+                </div>
+            );
+
+            return (
+                <div className="min-h-screen flex bg-slate-50 font-sans text-slate-800 overflow-hidden">
+                    {/* SIDEBAR */}
+                    <aside className={`${isSidebarOpen ? 'w-64' : 'w-0 sm:w-20'} bg-emerald-950 text-white transition-all duration-300 flex flex-col shrink-0 hidden sm:flex fixed sm:relative z-40 h-screen shadow-xl border-r border-emerald-900`}>
+                        <div className="p-4 sm:p-5 flex items-center justify-between border-b border-emerald-900 sticky top-0 bg-emerald-950 z-10">
+                            <div className="flex items-center gap-3">
+                                <div className="bg-emerald-800 p-2 rounded-lg border border-emerald-700"><Icon name="pie-chart" className="w-6 h-6 text-amber-400" /></div>
+                                {isSidebarOpen && <span className="font-bold text-lg tracking-tight whitespace-nowrap">MySiswa<span className="text-emerald-400">@JoC</span></span>}
+                            </div>
+                            <button onClick={() => setIsSidebarOpen(!isSidebarOpen)} className="p-1 hover:bg-emerald-800 rounded hidden sm:block text-emerald-300"><Icon name="menu" className="w-5 h-5" /></button>
+                        </div>
+                        <nav className="flex-1 p-3 space-y-1 mt-4">
+                            <button onClick={() => setActiveTab('dashboard')} className={`w-full flex items-center gap-3 px-3 py-3 rounded-lg transition-colors ${activeTab === 'dashboard' ? 'bg-emerald-800 text-white border-l-4 border-amber-400' : 'text-emerald-200 hover:bg-emerald-800 hover:text-white'}`}>
+                                <Icon name="layout-dashboard" className="w-5 h-5 shrink-0" />
+                                {isSidebarOpen && <span className="font-medium text-sm">Dashboard Analitik</span>}
+                            </button>
+                            <button onClick={() => setActiveTab('terperinci')} className={`w-full flex items-center gap-3 px-3 py-3 rounded-lg transition-colors ${activeTab === 'terperinci' ? 'bg-emerald-800 text-white border-l-4 border-amber-400' : 'text-emerald-200 hover:bg-emerald-800 hover:text-white'}`}>
+                                <Icon name="table-2" className="w-5 h-5 shrink-0" />
+                                {isSidebarOpen && <span className="font-medium text-sm">Jadual Terperinci</span>}
+                            </button>
+                        </nav>
+                        <div className={`p-4 border-t border-emerald-900 text-xs text-emerald-400 bg-emerald-950 ${!isSidebarOpen && 'hidden'}`}>
+                            <p>Kemaskini Terakhir:</p><p className="font-bold text-white mt-1">{lastUpdated}</p>
+                            <p className="mt-2 text-emerald-500">Status API: Aktif</p>
+                        </div>
+                    </aside>
+
+                    {/* MAIN CONTENT */}
+                    <div className="flex-1 flex flex-col h-screen overflow-hidden relative">
+                        {/* Mobile Header */}
+                        <header className="bg-white border-b border-slate-200 h-16 flex items-center justify-between px-4 sm:hidden z-30 shadow-sm shrink-0">
+                            <div className="flex items-center gap-2"><Icon name="pie-chart" className="w-6 h-6 text-emerald-700" /><span className="font-bold text-lg text-emerald-900">MySiswa<span className="text-amber-500">@JoC</span></span></div>
+                            <button onClick={() => setIsSidebarOpen(!isSidebarOpen)} className="p-2 text-slate-500 bg-slate-100 rounded-lg"><Icon name={isSidebarOpen?"x":"menu"} className="w-5 h-5"/></button>
+                        </header>
+
+                        {/* Mobile Sidebar Overlay */}
+                        {isSidebarOpen && <div className="fixed inset-0 bg-slate-900/50 z-30 sm:hidden" onClick={() => setIsSidebarOpen(false)}></div>}
+                        <div className={`fixed inset-y-0 left-0 w-64 bg-emerald-950 shadow-2xl z-40 transform transition-transform duration-300 sm:hidden ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+                            <div className="p-5 flex items-center justify-between border-b border-emerald-900">
+                                <span className="font-bold text-white">Menu Utama</span>
+                                <button onClick={() => setIsSidebarOpen(false)} className="text-emerald-300"><Icon name="x" className="w-5 h-5"/></button>
+                            </div>
+                            <nav className="p-3 space-y-2 mt-2">
+                                <button onClick={() => { setActiveTab('dashboard'); setIsSidebarOpen(false); }} className={`w-full flex items-center gap-3 px-3 py-3 rounded-lg ${activeTab==='dashboard'?'bg-emerald-800 text-white':'text-emerald-200'}`}><Icon name="layout-dashboard" className="w-5 h-5" /> Dashboard</button>
+                                <button onClick={() => { setActiveTab('terperinci'); setIsSidebarOpen(false); }} className={`w-full flex items-center gap-3 px-3 py-3 rounded-lg ${activeTab==='terperinci'?'bg-emerald-800 text-white':'text-emerald-200'}`}><Icon name="table-2" className="w-5 h-5" /> Terperinci</button>
+                            </nav>
+                        </div>
+
+                        {/* Top Toolbar */}
+                        <div className="bg-white px-4 sm:px-8 py-4 border-b border-slate-200 shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4 z-20">
+                            <div>
+                                <h1 className="text-xl sm:text-2xl font-bold text-slate-900">{activeTab === 'dashboard' ? 'Dashboard Statistik MySiswa@JoC UPM' : 'Senarai Data Terperinci Pelatih'}</h1>
+                                <p className="text-xs sm:text-sm text-slate-500 mt-1 flex items-center">
+                                    <span className="flex w-2 h-2 rounded-full bg-emerald-500 mr-2 animate-pulse"></span>
+                                    Analisis {filteredData.length} rekod pelatih berjaya dipaparkan.
+                                </p>
+                            </div>
+                            <div className="flex gap-2 self-start sm:self-auto">
+                                <button onClick={fetchData} className="flex items-center px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-sm font-medium transition shadow-sm border border-slate-200"><Icon name="refresh-cw" className="w-4 h-4 mr-2" /> Muat Semula</button>
+                                <button onClick={() => exportCSV(activeTab === 'dashboard' ? 'summary' : 'detail')} className="flex items-center px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-sm font-medium transition shadow-sm"><Icon name="download" className="w-4 h-4 mr-2" /> Eksport Laporan</button>
+                            </div>
+                        </div>
+
+                        {/* MAIN SCROLLABLE AREA */}
+                        <main className="flex-1 overflow-y-auto bg-slate-50 p-4 sm:p-8 custom-scrollbar relative">
+                            
+                            {/* STICKY FILTER BAR */}
+                            <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4 mb-6 sticky top-0 z-20 shadow-slate-200/50">
+                                <div className="flex items-center text-sm font-bold text-slate-700 mb-3 uppercase tracking-wider"><Icon name="filter" className="w-4 h-4 mr-2 text-emerald-600" /> Penapis Data Interaktif</div>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                                    <div>
+                                        <label className="text-xs text-slate-500 mb-1 block">PTJ</label>
+                                        <select value={filters.ptj} onChange={e => setFilters({...filters, ptj: e.target.value})} className="w-full text-sm border-slate-300 rounded-lg p-2 bg-slate-50 border outline-none focus:ring-1 focus:ring-emerald-500">
+                                            <option value="Semua">Semua PTJ</option>
+                                            {uniquePTJ.map(p => <option key={p} value={p}>{p}</option>)}
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label className="text-xs text-slate-500 mb-1 block">Tempat Bertugas</label>
+                                        <select value={filters.tempat} onChange={e => setFilters({...filters, tempat: e.target.value})} className="w-full text-sm border-slate-300 rounded-lg p-2 bg-slate-50 border outline-none focus:ring-1 focus:ring-emerald-500">
+                                            <option value="Semua">Semua Tempat</option>
+                                            {uniqueTempat.map(t => <option key={t} value={t}>{t}</option>)}
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label className="text-xs text-slate-500 mb-1 block">Status</label>
+                                        <select value={filters.status} onChange={e => setFilters({...filters, status: e.target.value})} className="w-full text-sm border-slate-300 rounded-lg p-2 bg-slate-50 border outline-none focus:ring-1 focus:ring-emerald-500">
+                                            <option value="Semua">Semua Status</option>
+                                            <option value="Mula">Telah Mula</option>
+                                            <option value="Belum">Belum Mula</option>
+                                        </select>
+                                    </div>
+                                    <div className="lg:col-span-1">
+                                        <label className="text-xs text-slate-500 mb-1 block">Carian (Kata Kunci)</label>
+                                        <div className="relative">
+                                            <Icon name="search" className="w-4 h-4 absolute left-2.5 top-2.5 text-slate-400" />
+                                            <input type="text" placeholder="Cari..." value={filters.search} onChange={e => setFilters({...filters, search: e.target.value})} className="w-full pl-8 pr-3 text-sm py-2 border border-slate-300 rounded-lg bg-slate-50 outline-none focus:ring-1 focus:ring-emerald-500" />
+                                        </div>
+                                    </div>
+                                    <div className="flex gap-2 items-end">
+                                        <div className="flex-1">
+                                            <label className="text-xs text-slate-500 mb-1 block">Paparan Carta</label>
+                                            <select value={filters.topN} onChange={e => setFilters({...filters, topN: e.target.value})} className="w-full text-sm border-slate-300 rounded-lg p-2 bg-slate-50 border outline-none focus:ring-1 focus:ring-emerald-500">
+                                                <option value="Semua">Semua Rekod</option>
+                                                <option value="5">Top 5</option>
+                                                <option value="10">Top 10</option>
+                                            </select>
+                                        </div>
+                                        <button onClick={resetFilters} className="bg-slate-100 hover:bg-slate-200 text-slate-600 p-2 rounded-lg transition border border-slate-200 shrink-0" title="Set Semula">
+                                            <Icon name="x-circle" className="w-5 h-5" />
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {activeTab === 'dashboard' && (
+                                <div className="space-y-6 animate-fadeIn">
+                                    {/* BARIS 1: KPI Kad Nombor Utama */}
+                                    <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                                        <KPICard title="Jum. Pelatih" value={totals.pelatih} icon="users" bgClass="bg-blue-50" textClass="text-blue-600" />
+                                        <KPICard title="Jum. Bayaran" value={totals.bayaran} type="money" icon="banknote" bgClass="bg-emerald-50" textClass="text-emerald-600" />
+                                        <KPICard title="Jum. Jam Kerja" value={totals.jam} type="time" icon="clock" bgClass="bg-purple-50" textClass="text-purple-600" />
+                                        <KPICard title="PTJ Terlibat" value={totals.ptjCount} icon="building" bgClass="bg-indigo-50" textClass="text-indigo-600" />
+                                        <KPICard title="Tempat Bertugas" value={totals.tempatCount} icon="map-pin" bgClass="bg-amber-50" textClass="text-amber-600" />
+                                    </div>
+
+                                    {/* BARIS 2: KPI Purata & Pendahulu (Top) */}
+                                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                                        <KPICard title="Purata Bayaran" value={totals.purataBayaran} type="money" subtitle="Setiap pelatih" icon="calculator" bgClass="bg-slate-100" textClass="text-slate-600" />
+                                        <KPICard title="Purata Jam Kerja" value={totals.purataJam} type="time" subtitle="Setiap pelatih" icon="timer" bgClass="bg-slate-100" textClass="text-slate-600" />
+                                        <KPICard title="PTJ Teramai" value={ptjStats[0]?.name || '-'} subtitle={`${ptjStats[0]?.count || 0} Pelatih`} icon="award" bgClass="bg-amber-100" textClass="text-amber-700" />
+                                        <KPICard title="Tempat Teramai" value={tempatStats[0]?.name || '-'} subtitle={`${tempatStats[0]?.count || 0} Pelatih`} icon="briefcase" bgClass="bg-emerald-100" textClass="text-emerald-700" />
+                                    </div>
+
+                                    {/* BARIS 3: CARTA STATUS & ANALISIS PTJ */}
+                                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                                        {/* Kad Mula vs Belum */}
+                                        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-center">
+                                            <h3 className="font-bold text-slate-800 mb-4">Status Semasa Pelatih</h3>
+                                            <div className="flex-1 min-h-[200px] mb-4">
+                                                <ResponsiveContainer width="100%" height="100%">
+                                                    <PieChart>
+                                                        <Pie data={[{name: 'Telah Mula', value: totals.mula}, {name: 'Belum Mula', value: totals.belum}]} cx="50%" cy="50%" innerRadius={60} outerRadius={90} paddingAngle={3} dataKey="value">
+                                                            <Cell fill={COLOR_MULA} /> <Cell fill={COLOR_BELUM} />
+                                                        </Pie>
+                                                        <RechartsTooltip content={<CustomTooltip />} />
+                                                        <Legend verticalAlign="bottom" wrapperStyle={{fontSize: '12px'}}/>
+                                                    </PieChart>
+                                                </ResponsiveContainer>
+                                            </div>
+                                            <div className="space-y-3 bg-slate-50 p-4 rounded-lg">
+                                                <div className="flex justify-between items-center"><span className="text-sm font-medium text-emerald-700 flex items-center"><Icon name="check-circle-2" className="w-4 h-4 mr-2"/> Mula</span><span className="font-bold">{totals.mula} ({totals.pelatih ? ((totals.mula/totals.pelatih)*100).toFixed(1) : 0}%)</span></div>
+                                                <div className="flex justify-between items-center"><span className="text-sm font-medium text-amber-600 flex items-center"><Icon name="clock-3" className="w-4 h-4 mr-2"/> Belum</span><span className="font-bold">{totals.belum} ({totals.pelatih ? ((totals.belum/totals.pelatih)*100).toFixed(1) : 0}%)</span></div>
+                                            </div>
+                                        </div>
+
+                                        {/* Carta Kombo PTJ (Pelatih vs Bayaran) */}
+                                        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm lg:col-span-2 flex flex-col">
+                                            <h3 className="font-bold text-slate-800 mb-1">Perbandingan PTJ: Bil. Pelatih & Jumlah Bayaran</h3>
+                                            <p className="text-xs text-slate-500 mb-4">Susunan bermula dari PTJ berprestasi tertinggi.</p>
+                                            <div className="flex-1 min-h-[300px]">
+                                                <ResponsiveContainer width="100%" height="100%">
+                                                    <ComposedChart data={ptjStats} margin={{ top: 10, right: 10, left: -10, bottom: 20 }}>
+                                                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                                                        <XAxis dataKey="name" tick={{ fontSize: 10 }} angle={-35} textAnchor="end" height={60} interval={0} />
+                                                        <YAxis yAxisId="left" tick={{ fontSize: 10 }} axisLine={false} tickLine={false} />
+                                                        <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 10 }} axisLine={false} tickLine={false} tickFormatter={v => `RM${v/1000}k`} />
+                                                        <RechartsTooltip content={<CustomTooltip mode="mixed" />} />
+                                                        <Legend wrapperStyle={{ fontSize: '11px' }} />
+                                                        <Bar yAxisId="left" dataKey="count" name="Bilangan Pelatih" fill="#047857" radius={[4, 4, 0, 0]} barSize={40} />
+                                                        <Line yAxisId="right" type="monotone" dataKey="bayaran" name="Jum. Bayaran (RM)" stroke="#fbbf24" strokeWidth={3} dot={{r:4}} activeDot={{r:6}} />
+                                                    </ComposedChart>
+                                                </ResponsiveContainer>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* BARIS 4: CARTA TEMPAT BERTUGAS & JAM KERJA */}
+                                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                                        {/* Bar Mendatar Tempat Bertugas (Jam Kerja) */}
+                                        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex flex-col">
+                                            <h3 className="font-bold text-slate-800 mb-1">Jumlah Jam Kerja Mengikut Tempat Bertugas</h3>
+                                            <p className="text-xs text-slate-500 mb-4">Dipaparkan dalam bentuk bar mendatar untuk bacaan mudah.</p>
+                                            <div className="flex-1 min-h-[350px]">
+                                                <ResponsiveContainer width="100%" height="100%">
+                                                    <BarChart layout="vertical" data={[...tempatStats].sort((a,b)=> b.jam - a.jam)} margin={{ top: 0, right: 20, left: 10, bottom: 0 }}>
+                                                        <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#f1f5f9" />
+                                                        <XAxis type="number" tick={{ fontSize: 10 }} />
+                                                        <YAxis dataKey="name" type="category" width={120} tick={{ fontSize: 10 }} interval={0} axisLine={false} tickLine={false} />
+                                                        <RechartsTooltip content={<CustomTooltip mode="time" />} />
+                                                        <Bar dataKey="jam" name="Jumlah Minit" fill="#3b82f6" radius={[0, 4, 4, 0]} />
+                                                    </BarChart>
+                                                </ResponsiveContainer>
+                                            </div>
+                                        </div>
+
+                                        {/* Stacked Bar PTJ (Status) */}
+                                        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex flex-col">
+                                            <h3 className="font-bold text-slate-800 mb-1">Pecahan Status (Mula/Belum) Mengikut PTJ</h3>
+                                            <p className="text-xs text-slate-500 mb-4">Mengenal pasti kadar pengaktifan pelatih bagi setiap pusat.</p>
+                                            <div className="flex-1 min-h-[350px]">
+                                                <ResponsiveContainer width="100%" height="100%">
+                                                    <BarChart data={ptjStats} margin={{ top: 10, right: 10, left: -20, bottom: 30 }}>
+                                                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                                                        <XAxis dataKey="name" tick={{ fontSize: 10 }} angle={-35} textAnchor="end" height={60} interval={0} />
+                                                        <YAxis tick={{ fontSize: 10 }} axisLine={false} tickLine={false} />
+                                                        <RechartsTooltip content={<CustomTooltip />} />
+                                                        <Legend wrapperStyle={{ fontSize: '11px', bottom: 0 }} />
+                                                        <Bar dataKey="mula" name="Telah Mula" stackId="a" fill={COLOR_MULA} />
+                                                        <Bar dataKey="belum" name="Belum Mula" stackId="a" fill={COLOR_BELUM} radius={[4, 4, 0, 0]} />
+                                                    </BarChart>
+                                                </ResponsiveContainer>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* JADUAL SILANG RINGKASAN (CrossTab) */}
+                                    <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden mt-6">
+                                        <div className="p-4 border-b border-slate-100 bg-slate-50/80 flex justify-between items-center">
+                                            <div>
+                                                <h3 className="font-bold text-slate-800">Jadual Statistik Ringkasan</h3>
+                                                <p className="text-xs text-slate-500">Hubungan data antara PTJ dan Tempat Bertugas.</p>
+                                            </div>
+                                        </div>
+                                        <div className="overflow-x-auto custom-scrollbar">
+                                            <table className="w-full text-sm text-left whitespace-nowrap">
+                                                <thead className="text-xs text-slate-500 uppercase bg-slate-50 border-b">
+                                                    <tr>
+                                                        <th className="px-4 py-3 text-center">Bil.</th>
+                                                        {['PTJ', 'TEMPAT', 'STATUS', 'count', 'bayaran', 'jam', 'purataBayaran', 'purataJam', 'pctPelatih'].map(key => {
+                                                            const labels = { PTJ:'PTJ', TEMPAT:'Tempat', STATUS:'Status', count:'Jum. Pelatih', bayaran:'Jum. Bayaran', jam:'Jum. Masa Kerja', purataBayaran:'Purata Bayaran', purataJam:'Purata Masa', pctPelatih:'% Pelatih' };
+                                                            return (
+                                                                <th key={key} className="px-4 py-3 cursor-pointer hover:bg-slate-100 transition font-semibold text-slate-700 select-none" onClick={() => handleTableSort(key)}>
+                                                                    <div className="flex items-center">
+                                                                        {labels[key]} 
+                                                                        {tableConfig.sortKey === key && (tableConfig.sortDirection === 'asc' ? <Icon name="arrow-up" className="w-3 h-3 ml-1 text-emerald-600"/> : <Icon name="arrow-down" className="w-3 h-3 ml-1 text-emerald-600"/>)}
+                                                                    </div>
+                                                                </th>
+                                                            );
+                                                        })}
+                                                    </tr>
+                                                </thead>
+                                                <tbody className="divide-y divide-slate-100">
+                                                    {crossTabData.slice((tableConfig.page - 1) * tableConfig.rowsPerPage, tableConfig.page * tableConfig.rowsPerPage).map((row, idx) => (
+                                                        <tr key={idx} className="hover:bg-emerald-50/50 transition">
+                                                            <td className="px-4 py-3 text-slate-400 text-center">{(tableConfig.page - 1) * tableConfig.rowsPerPage + idx + 1}</td>
+                                                            <td className="px-4 py-3 font-medium text-slate-800">{row.PTJ}</td>
+                                                            <td className="px-4 py-3 text-slate-600">{row.TEMPAT}</td>
+                                                            <td className="px-4 py-3"><span className={`px-2 py-1 rounded text-xs font-medium ${row.STATUS==='Mula'?'bg-emerald-100 text-emerald-700':'bg-amber-100 text-amber-700'}`}>{row.STATUS}</span></td>
+                                                            <td className="px-4 py-3 font-semibold text-emerald-700 text-center">{row.count}</td>
+                                                            <td className="px-4 py-3 font-medium">{formatMoney(row.bayaran)}</td>
+                                                            <td className="px-4 py-3 text-slate-600 font-medium">{formatMinutesToText(row.jam)}</td>
+                                                            <td className="px-4 py-3 text-slate-500">{formatMoney(row.purataBayaran)}</td>
+                                                            <td className="px-4 py-3 text-slate-500">{formatMinutesToText(row.purataJam)}</td>
+                                                            <td className="px-4 py-3 text-slate-500"><div className="flex items-center"><div className="w-12 bg-slate-200 rounded-full h-1.5 mr-2 overflow-hidden"><div className="bg-blue-500 h-1.5 rounded-full" style={{width: `${row.pctPelatih}%`}}></div></div><span className="text-xs">{row.pctPelatih}%</span></div></td>
+                                                        </tr>
+                                                    ))}
+                                                    {crossTabData.length === 0 && <tr><td colSpan="10" className="px-4 py-8 text-center text-slate-500">Tiada rekod. Sila ubah parameter penapis.</td></tr>}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                        {/* Pagination Ringkasan */}
+                                        {crossTabData.length > 0 && (
+                                            <div className="p-3 border-t border-slate-100 flex flex-col sm:flex-row gap-2 items-center justify-between bg-slate-50 text-xs text-slate-500">
+                                                <span>Memaparkan {((tableConfig.page - 1) * tableConfig.rowsPerPage) + 1} - {Math.min(tableConfig.page * tableConfig.rowsPerPage, crossTabData.length)} dari <strong className="text-slate-700">{crossTabData.length}</strong> rekod silang.</span>
+                                                <div className="flex gap-2">
+                                                    <select value={tableConfig.rowsPerPage} onChange={e=>setTableConfig(p=>({...p, page:1, rowsPerPage:parseInt(e.target.value)}))} className="border border-slate-300 rounded p-1">
+                                                        <option value={10}>10 baris</option><option value={20}>20 baris</option><option value={50}>50 baris</option>
+                                                    </select>
+                                                    <div className="flex gap-1">
+                                                        <button disabled={tableConfig.page === 1} onClick={()=>setTableConfig(p=>({...p, page: p.page-1}))} className="p-1.5 rounded border border-slate-200 hover:bg-white disabled:opacity-50"><Icon name="chevron-left" className="w-4 h-4"/></button>
+                                                        <button disabled={tableConfig.page * tableConfig.rowsPerPage >= crossTabData.length} onClick={()=>setTableConfig(p=>({...p, page: p.page+1}))} className="p-1.5 rounded border border-slate-200 hover:bg-white disabled:opacity-50"><Icon name="chevron-right" className="w-4 h-4"/></button>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                            )}
+
+                            {activeTab === 'terperinci' && (
+                                <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden animate-fadeIn flex flex-col h-[calc(100vh-180px)] min-h-[500px]">
+                                    <div className="p-4 border-b border-slate-100 bg-slate-50/80 flex justify-between items-center shrink-0">
+                                        <div>
+                                            <h3 className="font-bold text-slate-800">Senarai Terperinci Pelatih (Raw Data)</h3>
+                                            <p className="text-xs text-slate-500">Paparan penuh data mentah dari Google Sheets yang ditapis.</p>
+                                        </div>
+                                    </div>
+                                    <div className="overflow-auto flex-1 custom-scrollbar">
+                                        <table className="w-full text-xs text-left whitespace-nowrap">
+                                            <thead className="text-slate-500 uppercase bg-slate-100 border-b sticky top-0 z-10 shadow-sm">
+                                                <tr>
+                                                    <th className="px-4 py-3 font-semibold bg-slate-100 border-r border-slate-200">No.</th>
+                                                    {rawHeaders.map((h, i) => <th key={i} className="px-4 py-3 font-semibold bg-slate-100 border-r border-slate-200">{h}</th>)}
+                                                </tr>
+                                            </thead>
+                                            <tbody className="divide-y divide-slate-100">
+                                                {filteredData.slice((detailConfig.page - 1) * detailConfig.rowsPerPage, detailConfig.page * detailConfig.rowsPerPage).map((row, idx) => (
+                                                    <tr key={row.id} className="hover:bg-amber-50/50 transition">
+                                                        <td className="px-4 py-3 text-slate-400 font-medium bg-slate-50/50 border-r border-slate-100">{(detailConfig.page - 1) * detailConfig.rowsPerPage + idx + 1}</td>
+                                                        {row.RAW.map((val, vIdx) => (
+                                                            <td key={vIdx} className="px-4 py-3 text-slate-700 max-w-[200px] truncate border-r border-slate-50" title={val}>{val || '-'}</td>
+                                                        ))}
+                                                    </tr>
+                                                ))}
+                                                {filteredData.length === 0 && <tr><td colSpan={rawHeaders.length+1} className="px-4 py-12 text-center text-slate-500 text-sm">Tiada rekod data terperinci ditemui berdasarkan penapis semasa.</td></tr>}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                    {/* Pagination Detail */}
+                                    {filteredData.length > 0 && (
+                                        <div className="p-3 border-t border-slate-200 flex flex-col sm:flex-row gap-3 items-center justify-between bg-white text-xs text-slate-500 shrink-0">
+                                            <span>Papar {((detailConfig.page - 1) * detailConfig.rowsPerPage) + 1} hingga {Math.min(detailConfig.page * detailConfig.rowsPerPage, filteredData.length)} daripada <strong className="text-slate-700">{filteredData.length}</strong> rekod keseluruhan.</span>
+                                            <div className="flex items-center gap-4">
+                                                <select value={detailConfig.rowsPerPage} onChange={e=>setDetailConfig({page:1, rowsPerPage: parseInt(e.target.value)})} className="border border-slate-300 rounded p-1 bg-slate-50">
+                                                    <option value={20}>20 baris</option><option value={50}>50 baris</option><option value={100}>100 baris</option>
+                                                </select>
+                                                <div className="flex gap-1 items-center">
+                                                    <button disabled={detailConfig.page === 1} onClick={()=>setDetailConfig(p=>({...p, page: p.page-1}))} className="p-1.5 rounded border border-slate-300 hover:bg-slate-50 disabled:opacity-50"><Icon name="chevron-left" className="w-4 h-4"/></button>
+                                                    <span className="px-3 py-1.5 font-medium">{detailConfig.page} / {Math.ceil(filteredData.length / detailConfig.rowsPerPage)}</span>
+                                                    <button disabled={detailConfig.page * detailConfig.rowsPerPage >= filteredData.length} onClick={()=>setDetailConfig(p=>({...p, page: p.page+1}))} className="p-1.5 rounded border border-slate-300 hover:bg-slate-50 disabled:opacity-50"><Icon name="chevron-right" className="w-4 h-4"/></button>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
+                        </main>
+                    </div>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
